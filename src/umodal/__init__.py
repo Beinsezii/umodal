@@ -3,6 +3,7 @@
 Fetches images from URLs and returns them as MCP image content blocks.
 """
 
+import base64
 import io
 import ipaddress
 import os
@@ -11,8 +12,8 @@ from typing import Annotated, Final, Protocol, runtime_checkable
 
 import httpx
 import pydantic
-from fastmcp import FastMCP
-from fastmcp.utilities import types as mcp_types
+from mcp import types as mcp_types
+from mcp.server import MCPServer
 from PIL import Image as ImageModule
 from PIL import ImageOps
 from pydantic import Field
@@ -34,7 +35,7 @@ UMODAL_ALLOW_PRIVATE: Final[bool] = os.environ.get("UMODAL_ALLOW_PRIVATE", "").s
     "on",
 )
 
-mcp = FastMCP("umodal")
+mcp = MCPServer("umodal")
 
 
 @runtime_checkable
@@ -148,8 +149,8 @@ def _select_frame(im: ImageModule.Image, seek: float) -> ImageModule.Image:
     return im
 
 
-@mcp.tool
-def view_image(
+@mcp.tool()
+async def view_image(
     url: Annotated[
         pydantic.AnyHttpUrl,
         Field(description="HTTP(S) URL of the image."),
@@ -183,7 +184,7 @@ def view_image(
             ),
         ),
     ] = 0.0,
-) -> mcp_types.Image:
+) -> mcp_types.ImageContent:
     """Fetch an image from a URL and return it as an MCP image content block.
 
     Stills and animated images (GIF, APNG, animated WebP) are supported; an
@@ -216,7 +217,11 @@ def view_image(
         alpha_quality=UMODAL_WEBP_ALPHA_QUALITY,
         method=UMODAL_WEBP_METHOD,
     )
-    return mcp_types.Image(data=buf.getvalue(), format="webp")
+    return mcp_types.ImageContent(
+        type="image",
+        data=base64.b64encode(buf.getvalue()).decode(),
+        mime_type="image/webp",
+    )
 
 
 def main() -> None:
