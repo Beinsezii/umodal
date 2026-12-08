@@ -1,0 +1,75 @@
+[project]
+name = "umodal"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [{ name = "Beinsezii", email = "beinsezii@gmail.com" }]
+requires-python = ">=3.15"
+dependencies = ["fastmcp>=4,<5", "pillow>=13,<14"]
+
+[project.scripts]
+umodal = "umodal:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["ruff==0.17.6", "ty==1.3.0"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "A",      # std types
+    "ANN",    # annotations
+    "BLE",    # blanket except
+    "C4",     # comprehension
+    "E",      # style errors
+    "EM",     # error messages
+    "EXE",    # shebangs
+    "F",      # format
+    "FA",     # future
+    "FLY",    # expr fstring
+    "FURB",   # syn upgrades
+    "G",      # log messages
+    "I",      # imports
+    "ICN",    # import conventions
+    "INP001",
+    "ISC",    # str cat
+    "LOG",    # logging
+    "NPY",    # numpy
+    "PERF",   # perflint
+    "PIE",    # misc
+    "PL",     # pylint
+    "PT",     # pytest
+    "Q",      # quotes
+    "RUF",    # variety
+    "T10",    # pdb.trace
+    "T20",    # print
+    "TC",     # type checking
+    "TD",     # todos
+    "TRY",    # try/catch
+    "UP",     # syn upgrades
+    "W",      # style warnings
+]
+ignore = [
+    "PIE808",  # range start 0
+    "PLC0415", # imports inside functions
+    "PLR",     # silly
+    "RUF003",  # Flags `σ` as ambiguous to `o`
+    "TD003",   # todo require link
+    "UP015",   # open() mode='r'
+]
+
+
+[tool.ty.analysis]
+return-type-inference = "always"
+
+[tool.ty.terminal]
+error-on-warning = false
+
+[tool.ty.rules]
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
