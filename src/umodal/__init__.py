@@ -6,6 +6,7 @@ Fetches images from URLs and returns them as MCP image content blocks.
 import base64
 import io
 import ipaddress
+import math
 import os
 import socket
 from typing import Annotated, Final, Protocol, runtime_checkable
@@ -19,7 +20,7 @@ from PIL import ImageOps
 from pydantic import Field
 
 # Human-tunable knobs.
-UMODAL_DEFAULT_MAX_DIM: Final[int] = int(os.environ.get("UMODAL_MAX_DIM", "1024"))
+UMODAL_DEFAULT_MAX_AREA: Final[float] = float(os.environ.get("UMODAL_MAX_AREA", "1"))
 # 8192 * 8192 rgb 50% compress
 UMODAL_MAX_BYTES: Final[int] = int(os.environ.get("UMODAL_MAX_BYTES", str(3 * 8192 * 8192 // 2)))
 UMODAL_MAX_REDIRECTS: Final[int] = int(os.environ.get("UMODAL_MAX_REDIRECTS", "10"))
@@ -160,14 +161,14 @@ async def view_image(
         dict[str, str] | None,
         Field(description='Strongly recommended to include {"Referer": "..."} from session.'),
     ] = None,
-    max_dim: Annotated[
-        int,
+    max_area: Annotated[
+        float,
         Field(
-            ge=1,
-            le=4096,
-            description="Downscale so the longest side is at most this many pixels. Never upscales.",
+            ge=0.01,  # 100**2 / 1e6
+            le=16,  # 4000**2 / 1e6
+            description="Downscale so width * height is at most this many megapixels. Never upscales.",
         ),
-    ] = UMODAL_DEFAULT_MAX_DIM,
+    ] = UMODAL_DEFAULT_MAX_AREA,
     seek: Annotated[
         float,
         Field(ge=0, le=1, description="Timeline position to seek to for image sequences."),
@@ -188,7 +189,9 @@ async def view_image(
     im = ImageOps.exif_transpose(im)
 
     frame = im.convert("RGBA")
-    frame.thumbnail((max_dim, max_dim), ImageModule.Resampling.BICUBIC)
+    w, h = frame.size
+    area = max_area * 1e6
+    frame.thumbnail((math.sqrt(area * w / h), math.sqrt(area * h / w)))
 
     buf = io.BytesIO()
     frame.save(
