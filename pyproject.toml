@@ -5,7 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 authors = [{ name = "Beinsezii", email = "beinsezii@gmail.com" }]
 requires-python = ">=3.15"
-dependencies = ["fastmcp>=4,<5", "pillow>=13,<14"]
+dependencies = ["fastmcp>=4,<5", "httpx>=0.28,<1", "pillow>=13,<14"]
 
 [project.scripts]
 umodal = "umodal:main"
@@ -58,7 +58,6 @@ ignore = [
     "PIE808",  # range start 0
     "PLC0415", # imports inside functions
     "PLR",     # silly
-    "RUF003",  # Flags `σ` as ambiguous to `o`
     "TD003",   # todo require link
     "UP015",   # open() mode='r'
 ]
