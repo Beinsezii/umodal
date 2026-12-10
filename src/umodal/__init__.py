@@ -5,6 +5,7 @@ Fetches images from URLs and returns them as MCP image content blocks.
 
 import asyncio
 import base64
+import dataclasses
 import io
 import ipaddress
 import math
@@ -39,6 +40,37 @@ UMODAL_PRIVATE_INTERFACES: Final[bool] = os.environ.get("UMODAL_PRIVATE_INTERFAC
 
 mcp = MCPServer("umodal")
 
+type UrlArg = Annotated[
+    pydantic.AnyHttpUrl,
+    Field(
+        description=f"Timeout: {UMODAL_TIMEOUT_SECONDS}"
+        f"\nMax Redirects: {UMODAL_MAX_REDIRECTS}"
+        f"\nMax Bytes: {UMODAL_MAX_BYTES // 1024**2}MiB"
+        f"\nPrivate Interfaces: {UMODAL_PRIVATE_INTERFACES}"
+    ),
+]
+type HeadersArg = Annotated[
+    dict[str, str] | None,
+    Field(description='Strongly recommended to include {"Referer": "..."} from session.'),
+]
+
+
+# No slots: mcp derives the output schema by reading field defaults off the class,
+# and slots replace them with member descriptors that break derivation.
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ImageMetadata:
+    """Textual metadata extracted from an image."""
+
+    format: str
+    mode: str
+    width: int
+    height: int
+    frames: int
+    frame_durations_ms: list[int]
+    info: dict[str, str]
+    exif: dict[str, str]
+    text: dict[str, str]
+
 
 @runtime_checkable
 class AnimatedImage(Protocol):
@@ -47,6 +79,13 @@ class AnimatedImage(Protocol):
     n_frames: int
 
     def seek(self, frame: int) -> None: ...
+
+
+@runtime_checkable
+class TextChunks(Protocol):
+    """An image carrying decoded text chunks (PNG tEXt, GIF comments, ...)."""
+
+    text: dict[str, str]
 
 
 # Ranges the ipaddress is_private/is_loopback/... flags do not already cover.
@@ -149,19 +188,8 @@ def _select_frame(im: ImageModule.Image, seek: float) -> ImageModule.Image:
 
 @mcp.tool()
 async def view_image(
-    url: Annotated[
-        pydantic.AnyHttpUrl,
-        Field(
-            description=f"Timeout: {UMODAL_TIMEOUT_SECONDS}"
-            f"\nMax Redirects: {UMODAL_MAX_REDIRECTS}"
-            f"\nMax Bytes: {UMODAL_MAX_BYTES // 1024**2}MiB"
-            f"\nPrivate Interfaces: {UMODAL_PRIVATE_INTERFACES}"
-        ),
-    ],
-    headers: Annotated[
-        dict[str, str] | None,
-        Field(description='Strongly recommended to include {"Referer": "..."} from session.'),
-    ] = None,
+    url: UrlArg,
+    headers: HeadersArg = None,
     max_area: Annotated[
         int,
         Field(
@@ -206,6 +234,64 @@ async def view_image(
         data=base64.b64encode(buf.getvalue()).decode(),
         mime_type="image/webp",
     )
+
+
+def _stringify(value: object) -> str:
+    if isinstance(value, bytes):
+        return f"<{len(value)} bytes>"
+    text = str(value)
+    return text if len(text) <= 300 else text[:297] + "..."
+
+
+def _metadata(im: ImageModule.Image) -> ImageMetadata:
+    animated = isinstance(im, AnimatedImage) and im.n_frames > 1
+    durations: list[int] = []
+    if animated:
+        for frame in range(im.n_frames):
+            im.seek(frame)
+            durations.append(int(im.info.get("duration", 0)))
+
+    exif: dict[str, str] = {}
+    try:
+        exif_obj = im.getexif()
+        for tag_id, value in exif_obj.items():
+            exif[ImageModule.ExifTags.TAGS.get(tag_id, str(tag_id))] = _stringify(value)
+        gps = exif_obj.get_ifd(ImageModule.ExifTags.IFD.GPSInfo)
+        for tag_id, value in gps.items():
+            exif[f"GPS:{ImageModule.ExifTags.GPSTAGS.get(tag_id, tag_id)}"] = _stringify(value)
+    except Exception:  # noqa: BLE001 malformed EXIF raises many error types
+        pass
+
+    text = {k: _stringify(v) for k, v in im.text.items()} if isinstance(im, TextChunks) else {}
+    return ImageMetadata(
+        format=im.format or "",
+        mode=im.mode,
+        width=im.width,
+        height=im.height,
+        frames=im.n_frames if animated else 1,
+        frame_durations_ms=durations,
+        # Pillow copies text chunks into info too; keep them only in text.
+        info={str(k): _stringify(v) for k, v in im.info.items() if str(k) not in text},
+        exif=exif,
+        text=text,
+    )
+
+
+@mcp.tool()
+async def read_image(url: UrlArg, headers: HeadersArg = None) -> ImageMetadata:
+    """Fetch an image from a URL and read only it's textual metadata.
+    Also good for simply checking that an image file is valid.
+    Supports any format from python-pillow."""
+    data = await _fetch(url, headers)
+
+    try:
+        im = ImageModule.open(io.BytesIO(data))
+        im.load()
+    except (OSError, ValueError, SyntaxError) as e:
+        msg = f"Could not decode image from {url}: {e}"
+        raise ValueError(msg) from e
+
+    return _metadata(im)
 
 
 def main() -> None:
