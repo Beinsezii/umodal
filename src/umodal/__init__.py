@@ -238,7 +238,13 @@ async def view_image(
 
 def _stringify(value: object) -> str:
     if isinstance(value, bytes):
-        return f"<{len(value)} bytes>"
+        try:
+            decoded = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"<{len(value)} bytes>"
+        if not all(c.isprintable() or c.isspace() for c in decoded):
+            return f"<{len(value)} bytes>"
+        value = decoded
     text = str(value)
     return text if len(text) <= 300 else text[:297] + "..."
 
