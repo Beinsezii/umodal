@@ -3,6 +3,7 @@
 Fetches images from URLs and returns them as MCP image content blocks.
 """
 
+import asyncio
 import base64
 import io
 import ipaddress
@@ -74,7 +75,7 @@ def _is_blocked(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
-def _check_host(url: httpx.URL) -> None:
+async def _check_host(url: httpx.URL) -> None:
     """Reject non-http(s) schemes and, unless allowed, private/reserved addresses."""
     if url.scheme not in ("http", "https"):
         msg = f"Unsupported scheme {url.scheme!r}; only http and https are allowed"
@@ -88,7 +89,7 @@ def _check_host(url: httpx.URL) -> None:
     except ValueError:
         port = url.port or (443 if url.scheme == "https" else 80)
         try:
-            infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+            infos = await asyncio.get_running_loop().getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
         except socket.gaierror as e:
             msg = f"Could not resolve host {host!r}: {e}"
             raise ValueError(msg) from e
@@ -101,7 +102,7 @@ def _check_host(url: httpx.URL) -> None:
             raise ValueError(msg)
 
 
-def _fetch(url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
+async def _fetch(url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
     """GET a URL into memory with a hard size cap.
 
     Redirects are followed manually so the SSRF guard re-checks each hop.
@@ -109,10 +110,10 @@ def _fetch(url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
     request_headers: dict[str, str] = {"User-Agent": UMODAL_USER_AGENT, "Accept": "image/*,*/*;q=0.8"} | (headers or {})
 
     current = httpx.URL(str(url))
-    with httpx.Client(follow_redirects=False, timeout=UMODAL_TIMEOUT_SECONDS) as client:
+    async with httpx.AsyncClient(follow_redirects=False, timeout=UMODAL_TIMEOUT_SECONDS) as client:
         for _ in range(UMODAL_MAX_REDIRECTS + 1):
-            _check_host(current)
-            with client.stream("GET", current, headers=request_headers) as response:
+            await _check_host(current)
+            async with client.stream("GET", current, headers=request_headers) as response:
                 if response.is_redirect:
                     location = response.headers.get("location")
                     if location is None:
@@ -127,7 +128,7 @@ def _fetch(url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
                     raise ValueError(msg)
                 chunks: list[bytes] = []
                 size = 0
-                for chunk in response.iter_bytes():
+                async for chunk in response.aiter_bytes():
                     size += len(chunk)
                     if size > UMODAL_MAX_BYTES:
                         msg = f"Download exceeded the {UMODAL_MAX_BYTES} byte cap: {url}"
@@ -176,7 +177,7 @@ async def view_image(
 ) -> mcp_types.ImageContent:
     """Fetch an image from a URL as a model vision input.
     Supports any format from python-pillow."""
-    data = _fetch(url, headers)
+    data = await _fetch(url, headers)
 
     try:
         im = ImageModule.open(io.BytesIO(data))
