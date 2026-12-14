@@ -25,6 +25,7 @@ Working guidance for this repo. Terse on purpose.
 - Comments carry non-obvious *why*, not narration. No explaining general knowledge, no restating the line, no self-talk.
 - Docstrings: one functional line for what it does; expand only when behavior is genuinely non-obvious. Tool docstrings land in the schema; keep them plain and short.
 - If a comment exists to justify a choice you made, it is probably too long.
+- f-strings are not docstrings: they are expressions, so `__doc__` stays None and tool descriptions come out empty. Pass interpolated text via the decorator's `description=` instead.
 - ASCII only in docs and comments: no em dashes, curly quotes, ellipses, or accented letters.
 
 ## General

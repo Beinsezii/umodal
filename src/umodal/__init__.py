@@ -449,9 +449,8 @@ async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg
 
 @mcp.tool()
 async def clear_cache(ctx: Context[UModalState]) -> None:
-    f"""UModal uses an internal cache of {UMODAL_CACHE_MIB} MiB for fetched data.
-    This is done so operations like cropping, metadata probing, and resizing
-    do not have to repeatedly retrieve redundant data from the internet.
+    """UModal uses an internal cache of for fetched data. This is done so operations like
+    cropping, metadata probing, and resizing do not have to repeatedly retrieve redundant data from the internet.
     In rare instances the cache may have to be manually cleared if you suspect a one-time fault got cached."""
     ctx.request_context.lifespan_context.cache.clear()
 
