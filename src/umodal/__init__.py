@@ -270,7 +270,10 @@ async def _check_host(url: httpx.URL) -> None:
         return
     for addr in addrs:
         if _is_blocked(addr):
-            msg = f"Host {host!r} resolves to {addr}, which is private/reserved; set UMODAL_ALLOW_PRIVATE=1 to allow it"
+            msg = (
+                f"Host {host!r} resolves to {addr}, which is private/reserved; "
+                "set UMODAL_PRIVATE_INTERFACES=1 to allow it"
+            )
             raise ValueError(msg)
 
 
@@ -311,6 +314,7 @@ async def _fetch(client: httpx.AsyncClient, url: pydantic.AnyHttpUrl, headers: d
 
 
 async def fetch(state: UModalState, url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
+    """Fetch through the shared cache, keyed by URL and headers."""
     return await state.cache.get(
         # canonicalize url -> ascii, frozendict -> sort-agnostic
         key=(url.encoded_string(), frozendict(headers) if headers else frozendict()),
@@ -428,7 +432,7 @@ def _metadata(im: ImageModule.Image) -> ImageMetadata:
 
 @mcp.tool()
 async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg = None) -> ImageMetadata:
-    """Fetch an image from a URL and read only it's textual metadata.
+    """Fetch an image from a URL and read only its textual metadata.
     Also good for simply checking that an image file is valid.
     Supports any format from python-pillow."""
     data = await fetch(ctx.request_context.lifespan_context, url, headers)
