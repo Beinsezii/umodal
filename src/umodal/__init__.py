@@ -11,9 +11,11 @@ import ipaddress
 import math
 import os
 import socket
+import threading
+import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Final, NamedTuple, Protocol, Self, runtime_checkable
-lazy from collections.abc import AsyncGenerator
+lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
 
 import httpx
 import pydantic
@@ -26,8 +28,8 @@ lazy from mcp.server.mcpserver.context import Context
 
 # Human-tunable knobs.
 UMODAL_DEFAULT_MAX_AREA: Final[int] = int(os.environ.get("UMODAL_MAX_AREA", "1024"))
-# 8192 * 8192 rgb 50% compress
-UMODAL_MAX_BYTES: Final[int] = int(os.environ.get("UMODAL_MAX_BYTES", str(3 * 8192 * 8192 // 2)))
+UMODAL_MAX_MIB: Final[int] = int(os.environ.get("UMODAL_MAX_MIB", "96"))  # 8192 * 8192 rgb 50% compress
+UMODAL_CACHE_MIB: Final[int] = int(os.environ.get("UMODAL_CACHE_MIB", str(max(200, UMODAL_MAX_MIB))))
 UMODAL_MAX_REDIRECTS: Final[int] = int(os.environ.get("UMODAL_MAX_REDIRECTS", "10"))
 UMODAL_TIMEOUT_SECONDS: Final[float] = float(os.environ.get("UMODAL_TIMEOUT_SECONDS", "30"))
 UMODAL_USER_AGENT: Final[str] = "umodal/0.1"
@@ -42,18 +44,84 @@ UMODAL_PRIVATE_INTERFACES: Final[bool] = os.environ.get("UMODAL_PRIVATE_INTERFAC
 )
 
 
+class UModalCache:
+    @dataclasses.dataclass(slots=True)
+    class _Entry:
+        keys: set[Hashable]
+        data: Final[bytes]
+        accessed: int = dataclasses.field(default_factory=time.monotonic_ns)
+
+        def touch(self) -> None:
+            self.accessed = time.monotonic_ns()
+
+    def __init__(self, limit_bytes: int) -> None:
+        self._limit: int = limit_bytes
+        self._mutex: threading.Lock = threading.Lock()
+        self._store: list[UModalCache._Entry] = []
+
+    def used(self) -> int:
+        return sum(len(e.data) for e in list(self._store))  # freeze list so lock-free with Final data
+
+    def free(self) -> int:
+        return self._limit - self.used()
+
+    def clear(self) -> None:
+        with self._mutex:
+            self._store.clear()
+
+    async def get(self, key: Hashable, init: Callable[[], Awaitable[bytes]] | None = None) -> bytes:
+        """Get `key` if it exists, else initialize by calling and awaiting `init`.
+        Raises `KeyError` if `init is None`"""
+        with self._mutex:  # do not eager-allocate like get() because Entry.keys is not sync-safe
+            if (cached := next((entry for entry in self._store if key in entry.keys), None)) is not None:
+                cached.touch()
+                return cached.data
+
+        if init is None:
+            msg = f"Key {key} is not cached and an initializer was not passed!"
+            raise KeyError(msg)
+
+        data = await init()  # OUTSIDE of mutex to avoid huge locks
+        if len(data) > self._limit:  # short-circuit for huge data
+            return data
+
+        with self._mutex:
+            # Data is equivalent to something already stored.
+            if (cached := next((entry for entry in self._store if data == entry.data), None)) is not None:
+                cached.touch()
+                cached.keys.add(key)
+                return cached.data
+
+            # can make entry first since data is already on heap
+            new_entry = self._Entry({key}, data)
+
+            # reclaim cache
+            while self.free() < len(new_entry.data) and len(self._store) > 0:
+                del self._store[
+                    min(  # min == smallest .accessed or oldest monotonic time
+                        enumerate(self._store),
+                        key=lambda enumerated: enumerated[1].accessed,
+                    )[0]
+                ]
+
+            # store and return
+            self._store.append(new_entry)
+            return new_entry.data
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class UModalState:
     """Shared state for the server's lifetime."""
 
     client: httpx.AsyncClient
+    cache: UModalCache
 
 
 @asynccontextmanager
 async def _lifespan(server: MCPServer) -> AsyncGenerator[UModalState]:
     """One pooled client for the server's lifetime; keep-alive across calls."""
     async with httpx.AsyncClient(timeout=UMODAL_TIMEOUT_SECONDS) as client:
-        yield UModalState(client=client)
+        yield UModalState(client=client, cache=UModalCache(UMODAL_CACHE_MIB * 1024**2))
 
 
 mcp = MCPServer("umodal", lifespan=_lifespan)
@@ -63,7 +131,7 @@ type UrlArg = Annotated[
     Field(
         description=f"Timeout: {UMODAL_TIMEOUT_SECONDS}"
         f"\nMax Redirects: {UMODAL_MAX_REDIRECTS}"
-        f"\nMax Bytes: {UMODAL_MAX_BYTES // 1024**2}MiB"
+        f"\nMax Bytes: {UMODAL_MAX_MIB}MiB"
         f"\nPrivate Interfaces: {UMODAL_PRIVATE_INTERFACES}"
     ),
 ]
@@ -206,7 +274,7 @@ async def _check_host(url: httpx.URL) -> None:
             raise ValueError(msg)
 
 
-async def _fetch(state: UModalState, url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
+async def _fetch(client: httpx.AsyncClient, url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
     """GET a URL into memory with a hard size cap.
 
     Redirects are followed manually so the SSRF guard re-checks each hop.
@@ -216,7 +284,7 @@ async def _fetch(state: UModalState, url: pydantic.AnyHttpUrl, headers: dict[str
     current = httpx.URL(str(url))
     for _ in range(UMODAL_MAX_REDIRECTS + 1):
         await _check_host(current)
-        async with state.client.stream("GET", current, headers=request_headers) as response:
+        async with client.stream("GET", current, headers=request_headers) as response:
             if response.is_redirect:
                 location = response.headers.get("location")
                 if location is None:
@@ -226,20 +294,28 @@ async def _fetch(state: UModalState, url: pydantic.AnyHttpUrl, headers: dict[str
                 continue
             response.raise_for_status()
             declared = response.headers.get("Content-Length")
-            if declared is not None and declared.isdigit() and int(declared) > UMODAL_MAX_BYTES:
-                msg = f"Remote file is {declared} bytes, exceeding the {UMODAL_MAX_BYTES} byte cap: {url}"
+            if declared is not None and declared.isdigit() and int(declared) > UMODAL_MAX_MIB * 1024**2:
+                msg = f"Remote file is {declared} bytes, exceeding the {UMODAL_MAX_MIB}MiB cap: {url}"
                 raise ValueError(msg)
             chunks: list[bytes] = []
             size = 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
-                if size > UMODAL_MAX_BYTES:
-                    msg = f"Download exceeded the {UMODAL_MAX_BYTES} byte cap: {url}"
+                if size > UMODAL_MAX_MIB * 1024**2:
+                    msg = f"Download exceeded the {UMODAL_MAX_MIB}MiB cap: {url}"
                     raise ValueError(msg)
                 chunks.append(chunk)
             return b"".join(chunks)
     msg = f"Too many redirects (more than {UMODAL_MAX_REDIRECTS}): {url}"
     raise ValueError(msg)
+
+
+async def fetch(state: UModalState, url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
+    return await state.cache.get(
+        # canonicalize url -> ascii, frozendict -> sort-agnostic
+        key=(url.encoded_string(), frozendict(headers) if headers else frozendict()),
+        init=lambda: _fetch(state.client, url, headers),
+    )
 
 
 def _select_frame(im: ImageModule.Image, seek: float) -> ImageModule.Image:
@@ -271,7 +347,7 @@ async def view_image(
 ) -> mcp_types.ImageContent:
     """Fetch an image from a URL as a model vision input.
     Supports any format from python-pillow."""
-    data = await _fetch(ctx.request_context.lifespan_context, url, headers)
+    data = await fetch(ctx.request_context.lifespan_context, url, headers)
 
     try:
         im = ImageModule.open(io.BytesIO(data))
@@ -355,7 +431,7 @@ async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg
     """Fetch an image from a URL and read only it's textual metadata.
     Also good for simply checking that an image file is valid.
     Supports any format from python-pillow."""
-    data = await _fetch(ctx.request_context.lifespan_context, url, headers)
+    data = await fetch(ctx.request_context.lifespan_context, url, headers)
 
     try:
         im = ImageModule.open(io.BytesIO(data))
@@ -365,6 +441,15 @@ async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg
         raise ValueError(msg) from e
 
     return _metadata(im)
+
+
+@mcp.tool()
+async def clear_cache(ctx: Context[UModalState]) -> None:
+    f"""UModal uses an internal cache of {UMODAL_CACHE_MIB} MiB for fetched data.
+    This is done so operations like cropping, metadata probing, and resizing
+    do not have to repeatedly retrieve redundant data from the internet.
+    In rare instances the cache may have to be manually cleared if you suspect a one-time fault got cached."""
+    ctx.request_context.lifespan_context.cache.clear()
 
 
 def main() -> None:
