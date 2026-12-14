@@ -11,7 +11,7 @@ import ipaddress
 import math
 import os
 import socket
-from typing import Annotated, Final, Protocol, runtime_checkable
+from typing import Annotated, Final, NamedTuple, Protocol, Self, runtime_checkable
 
 import httpx
 import pydantic
@@ -19,7 +19,7 @@ from mcp import types as mcp_types
 from mcp.server import MCPServer
 from PIL import Image as ImageModule
 from PIL import ImageOps
-from pydantic import Field
+from pydantic import Field, model_validator
 
 # Human-tunable knobs.
 UMODAL_DEFAULT_MAX_AREA: Final[int] = int(os.environ.get("UMODAL_MAX_AREA", "1024"))
@@ -53,6 +53,53 @@ type HeadersArg = Annotated[
     dict[str, str] | None,
     Field(description='Strongly recommended to include {"Referer": "..."} from session.'),
 ]
+
+
+class Box(NamedTuple):
+    """Pixel box in PIL's crop-box convention."""
+
+    left: int
+    upper: int
+    right: int
+    lower: int
+
+
+class Crop(pydantic.BaseModel, frozen=True, use_attribute_docstrings=True):
+    """Crop coordinates for visual content"""
+
+    x0: float = Field(default=0, ge=0, lt=1)
+    "Top-left corner X%"
+    y0: float = Field(default=0, ge=0, lt=1)
+    "Top-left corner Y%"
+    x1: float = Field(default=1, gt=0, le=1)
+    "Bottom-right corner X%"
+    y1: float = Field(default=1, gt=0, le=1)
+    "Bottom-right corner Y%"
+
+    @model_validator(mode="after")
+    def crop_is_polygon(self) -> Self:
+        if self.x0 >= self.x1:
+            msg = f"expected x0 < x1, got x0={self.x0}, x1={self.x1}"
+            raise ValueError(msg)
+        if self.y0 >= self.y1:
+            msg = f"expected y0 < y1, got y0={self.y0}, y1={self.y1}"
+            raise ValueError(msg)
+        return self
+
+    def box(self, size: tuple[int, int]) -> Box:
+        """Pixel box for the given (width, height). Floor/ceil keeps x0<x1 => at least 1x1."""
+        w, h = size
+        return Box(
+            math.floor(self.x0 * w),
+            math.floor(self.y0 * h),
+            math.ceil(self.x1 * w),
+            math.ceil(self.y1 * h),
+        )
+
+    def crop_pil(self, image: ImageModule.Image) -> ImageModule.Image:
+        if self == Crop():  # short-circuit for no crop
+            return image
+        return image.crop(self.box(image.size))
 
 
 # No slots: mcp derives the output schema by reading field defaults off the class,
@@ -198,6 +245,7 @@ async def view_image(
             description="Downscale so width * height <= max_area * max_area, maintaining aspect.",
         ),
     ] = UMODAL_DEFAULT_MAX_AREA,
+    crop: Crop = Crop(),
     seek: Annotated[
         float,
         Field(ge=0, le=1, description="Timeline position to seek to for image sequences."),
@@ -216,6 +264,7 @@ async def view_image(
 
     im = _select_frame(im, seek)
     im = ImageOps.exif_transpose(im)
+    im = crop.crop_pil(im)
 
     frame = im.convert("RGBA")
     w, h = frame.size

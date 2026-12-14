@@ -9,7 +9,7 @@ Working guidance for this repo. Terse on purpose.
 ## Tool & API design
 
 - Keep tool schemas minimal: expose only what the caller needs to invoke the tool. Encoding/format/quality knobs are human-configurable (module constants, env-tunable), never tool parameters.
-- Put descriptions and validation on flat params via `Annotated[T, Field(...)]`. Field supplies the schema description and ge/le bounds. No giant docstring Args blocks; no nested pydantic-model body (it nests under the param name).
+- Put descriptions and validation on flat params via `Annotated[T, Field(...)]`. Field supplies the schema description and ge/le bounds. No giant docstring Args blocks. Avoid top-level pydantic-model bodies where FastAPI noramlly flattens `body: Annotated[Struct, Body()]`; MCP does not flatten so the entire schema will be under `body: {}`.
 - Validate at the boundary with pydantic types (e.g. `AnyHttpUrl`) so bad input fails before the body runs.
 - Guard remote input: reject non-http(s) schemes and private/reserved/link-local addresses by default, re-check every redirect hop, gate behind an env var to allow private.
 
