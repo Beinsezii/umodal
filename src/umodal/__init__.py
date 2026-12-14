@@ -11,7 +11,9 @@ import ipaddress
 import math
 import os
 import socket
+from contextlib import asynccontextmanager
 from typing import Annotated, Final, NamedTuple, Protocol, Self, runtime_checkable
+lazy from collections.abc import AsyncGenerator
 
 import httpx
 import pydantic
@@ -20,6 +22,7 @@ from mcp.server import MCPServer
 from PIL import Image as ImageModule
 from PIL import ImageOps
 from pydantic import Field, model_validator
+lazy from mcp.server.mcpserver.context import Context
 
 # Human-tunable knobs.
 UMODAL_DEFAULT_MAX_AREA: Final[int] = int(os.environ.get("UMODAL_MAX_AREA", "1024"))
@@ -38,7 +41,22 @@ UMODAL_PRIVATE_INTERFACES: Final[bool] = os.environ.get("UMODAL_PRIVATE_INTERFAC
     "on",
 )
 
-mcp = MCPServer("umodal")
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class UModalState:
+    """Shared state for the server's lifetime."""
+
+    client: httpx.AsyncClient
+
+
+@asynccontextmanager
+async def _lifespan(server: MCPServer) -> AsyncGenerator[UModalState]:
+    """One pooled client for the server's lifetime; keep-alive across calls."""
+    async with httpx.AsyncClient(timeout=UMODAL_TIMEOUT_SECONDS) as client:
+        yield UModalState(client=client)
+
+
+mcp = MCPServer("umodal", lifespan=_lifespan)
 
 type UrlArg = Annotated[
     pydantic.AnyHttpUrl,
@@ -188,7 +206,7 @@ async def _check_host(url: httpx.URL) -> None:
             raise ValueError(msg)
 
 
-async def _fetch(url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
+async def _fetch(state: UModalState, url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> bytes:
     """GET a URL into memory with a hard size cap.
 
     Redirects are followed manually so the SSRF guard re-checks each hop.
@@ -196,31 +214,30 @@ async def _fetch(url: pydantic.AnyHttpUrl, headers: dict[str, str] | None) -> by
     request_headers: dict[str, str] = {"User-Agent": UMODAL_USER_AGENT, "Accept": "image/*,*/*;q=0.8"} | (headers or {})
 
     current = httpx.URL(str(url))
-    async with httpx.AsyncClient(follow_redirects=False, timeout=UMODAL_TIMEOUT_SECONDS) as client:
-        for _ in range(UMODAL_MAX_REDIRECTS + 1):
-            await _check_host(current)
-            async with client.stream("GET", current, headers=request_headers) as response:
-                if response.is_redirect:
-                    location = response.headers.get("location")
-                    if location is None:
-                        msg = f"Redirect with no Location header: {current}"
-                        raise ValueError(msg)
-                    current = current.join(location)
-                    continue
-                response.raise_for_status()
-                declared = response.headers.get("Content-Length")
-                if declared is not None and declared.isdigit() and int(declared) > UMODAL_MAX_BYTES:
-                    msg = f"Remote file is {declared} bytes, exceeding the {UMODAL_MAX_BYTES} byte cap: {url}"
+    for _ in range(UMODAL_MAX_REDIRECTS + 1):
+        await _check_host(current)
+        async with state.client.stream("GET", current, headers=request_headers) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                if location is None:
+                    msg = f"Redirect with no Location header: {current}"
                     raise ValueError(msg)
-                chunks: list[bytes] = []
-                size = 0
-                async for chunk in response.aiter_bytes():
-                    size += len(chunk)
-                    if size > UMODAL_MAX_BYTES:
-                        msg = f"Download exceeded the {UMODAL_MAX_BYTES} byte cap: {url}"
-                        raise ValueError(msg)
-                    chunks.append(chunk)
-                return b"".join(chunks)
+                current = current.join(location)
+                continue
+            response.raise_for_status()
+            declared = response.headers.get("Content-Length")
+            if declared is not None and declared.isdigit() and int(declared) > UMODAL_MAX_BYTES:
+                msg = f"Remote file is {declared} bytes, exceeding the {UMODAL_MAX_BYTES} byte cap: {url}"
+                raise ValueError(msg)
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > UMODAL_MAX_BYTES:
+                    msg = f"Download exceeded the {UMODAL_MAX_BYTES} byte cap: {url}"
+                    raise ValueError(msg)
+                chunks.append(chunk)
+            return b"".join(chunks)
     msg = f"Too many redirects (more than {UMODAL_MAX_REDIRECTS}): {url}"
     raise ValueError(msg)
 
@@ -235,6 +252,7 @@ def _select_frame(im: ImageModule.Image, seek: float) -> ImageModule.Image:
 
 @mcp.tool()
 async def view_image(
+    ctx: Context[UModalState],
     url: UrlArg,
     headers: HeadersArg = None,
     max_area: Annotated[
@@ -253,7 +271,7 @@ async def view_image(
 ) -> mcp_types.ImageContent:
     """Fetch an image from a URL as a model vision input.
     Supports any format from python-pillow."""
-    data = await _fetch(url, headers)
+    data = await _fetch(ctx.request_context.lifespan_context, url, headers)
 
     try:
         im = ImageModule.open(io.BytesIO(data))
@@ -333,11 +351,11 @@ def _metadata(im: ImageModule.Image) -> ImageMetadata:
 
 
 @mcp.tool()
-async def read_image(url: UrlArg, headers: HeadersArg = None) -> ImageMetadata:
+async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg = None) -> ImageMetadata:
     """Fetch an image from a URL and read only it's textual metadata.
     Also good for simply checking that an image file is valid.
     Supports any format from python-pillow."""
-    data = await _fetch(url, headers)
+    data = await _fetch(ctx.request_context.lifespan_context, url, headers)
 
     try:
         im = ImageModule.open(io.BytesIO(data))

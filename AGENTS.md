@@ -5,6 +5,7 @@ Working guidance for this repo. Terse on purpose.
 ## Never
 
 - Never write to git or gh. Reading is fine; writing is not. No commits, branches, replies, pull requests, tags, or pushes under any circumstances. The only exception is a write the current task explicitly asks for.
+- Never revert, reformat, or "fix" the user's edits without asking. If their code looks wrong, say so and let them decide.
 
 ## Tool & API design
 
@@ -31,5 +32,6 @@ Working guidance for this repo. Terse on purpose.
 - Do not inherit structure from a reference implementation without checking it still applies. (An alpha check survived from a JPEG/PNG split that meant nothing once output was WebP-only.)
 - Do not over-engineer past the use case: pick the cheap option that is good enough, not the maximal one.
 - Measure before claiming. Perf/size/quality tradeoffs get a real benchmark on real data, not an assertion.
+- Run it before asserting it. Syntax, API behavior, and lint claims get verified by running the linter/interpreter, not by recall.
 - Read the reference/existing codebase before reinventing; edge cases are usually already handled there.
 - Before calling something done: `uv run ruff check src/` and `uv run ty check src/` must pass.
