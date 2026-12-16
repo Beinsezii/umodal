@@ -24,6 +24,8 @@ lazy from mcp.server.mcpserver.context import Context
 lazy from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 lazy from pydantic.json_schema import SkipJsonSchema
 
+from umodal.errors import UModalError
+
 TRUNCATE_AT: Final[int] = 4096
 HEAD: Final[int] = 2048
 TAIL: Final[int] = 2048
@@ -66,11 +68,12 @@ async def _lifespan(server: MCPServer) -> AsyncGenerator[OutputStore]:
 mcp = MCPServer("umodal-proxy", lifespan=_lifespan)
 
 
-class UModalProxyError(Exception):
+class UModalProxyError(UModalError):
     """Failure originating in the proxy itself, as opposed to the child server."""
 
 
 @mcp.tool()
+@UModalProxyError.decorate
 async def truncated_range(
     ctx: Context[OutputStore],
     start: Annotated[int, pydantic.Field(ge=0, description="First character index.")],
@@ -90,6 +93,7 @@ async def truncated_range(
 
 
 @mcp.tool()
+@UModalProxyError.decorate
 async def truncated_regex(
     ctx: Context[OutputStore],
     pattern: Annotated[str, pydantic.Field(description="Regex matched against the cached block.")],

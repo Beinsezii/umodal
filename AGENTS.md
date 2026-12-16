@@ -18,6 +18,7 @@ Working guidance for this repo. Terse on purpose.
 
 - Prefer static types over `getattr`. If a library lacks a common ABC, define a `runtime_checkable` Protocol instead of getattr or a concrete-class union.
 - Mark module-level constants `Final[T]`.
+- PEP 695 type parameters (`def f[T](...)`) only; never `typing.TypeVar` on 3.15.
 - Read config consistently: one knob read lazily at call time while its siblings read at import is a smell. Use import-time unless there is a real reason.
 
 ## Comments & docs

@@ -26,6 +26,8 @@ from PIL import ImageOps
 from pydantic import Field, model_validator
 lazy from mcp.server.mcpserver.context import Context
 
+from umodal.errors import UModalError
+
 # Human-tunable knobs.
 UMODAL_DEFAULT_MAX_AREA: Final[int] = int(os.environ.get("UMODAL_MAX_AREA", "1024"))
 UMODAL_MAX_MIB: Final[int] = int(os.environ.get("UMODAL_MAX_MIB", "96"))  # 8192 * 8192 rgb 50% compress
@@ -331,6 +333,7 @@ def _select_frame(im: ImageModule.Image, seek: float) -> ImageModule.Image:
 
 
 @mcp.tool()
+@UModalError.decorate
 async def view_image(
     ctx: Context[UModalState],
     url: UrlArg,
@@ -431,6 +434,7 @@ def _metadata(im: ImageModule.Image) -> ImageMetadata:
 
 
 @mcp.tool()
+@UModalError.decorate
 async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg = None) -> ImageMetadata:
     """Fetch an image from a URL and read only its textual metadata.
     Also good for simply checking that an image file is valid.
@@ -448,6 +452,7 @@ async def read_image(ctx: Context[UModalState], url: UrlArg, headers: HeadersArg
 
 
 @mcp.tool()
+@UModalError.decorate
 async def clear_cache(ctx: Context[UModalState]) -> None:
     """UModal uses an internal cache of for fetched data. This is done so operations like
     cropping, metadata probing, and resizing do not have to repeatedly retrieve redundant data from the internet.
