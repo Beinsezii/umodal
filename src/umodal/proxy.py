@@ -9,6 +9,7 @@ of it. Image/audio blocks pass through untouched.
 import functools
 import operator
 import re
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Final
@@ -32,24 +33,29 @@ MAX_REGEX_CHARS: Final[int] = 2048  # cap on total chars truncated_regex may ret
 
 
 class OutputStore:
-    """One full-text slot per conversation, lazily expired."""
+    """One full-text slot per conversation; expired slots swept on every put."""
 
     def __init__(self) -> None:
         self._slots: dict[tuple[str, int], tuple[str, int]] = {}
+        self._mutex = threading.Lock()
 
     def get(self, key: tuple[str, int]) -> str | None:
-        slot = self._slots.get(key)
-        if slot is None:
-            return None
-        text, accessed = slot
-        if time.monotonic_ns() - accessed > IDLE_NS:
-            del self._slots[key]
-            return None
-        self._slots[key] = (text, time.monotonic_ns())
-        return text
+        with self._mutex:
+            slot = self._slots.pop(key, None)
+            if slot is None:
+                return None
+            text, accessed = slot
+            if time.monotonic_ns() - accessed > IDLE_NS:
+                return None
+            self._slots[key] = (text, time.monotonic_ns())
+            return text
 
     def put(self, key: tuple[str, int], text: str) -> None:
-        self._slots[key] = (text, time.monotonic_ns())
+        with self._mutex:
+            now = time.monotonic_ns()
+            for stale in [k for k, (_, ts) in self._slots.items() if now - ts > IDLE_NS]:
+                del self._slots[stale]
+            self._slots[key] = (text, now)
 
 
 @asynccontextmanager
