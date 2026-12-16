@@ -6,10 +6,12 @@ full text in a per-conversation slot, and exposes `truncated_range` to read slic
 of it. Image/audio blocks pass through untouched.
 """
 
+import functools
+import operator
 import re
 import time
 from contextlib import asynccontextmanager
-from typing import Annotated, Final
+from typing import Annotated, Any, Final
 lazy from collections.abc import AsyncGenerator
 
 import pydantic
@@ -18,6 +20,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.server import MCPServer
 lazy from mcp.server.mcpserver.context import Context
+lazy from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 lazy from pydantic.json_schema import SkipJsonSchema
 
 TRUNCATE_AT: Final[int] = 4096
@@ -111,25 +114,74 @@ async def truncated_regex(
 
 def _truncate(text: str) -> str:
     return (
-        text[:HEAD]
-        + f"\n... [{len(text) - HEAD - TAIL} chars elided; {truncated_range.__name__}] ...\n"
-        + text[-TAIL:]
+        text[:HEAD] + f"\n... [{len(text) - HEAD - TAIL} chars elided; {truncated_range.__name__}] ...\n" + text[-TAIL:]
     )
 
 
-def _wrap(child: ClientSession, name: str, description: str | None) -> None:
-    # add_tool derives the schema from this signature, so the child's own
-    # parameter schema is not forwarded; conversation_id rides in args.
-    async def call(args: dict, ctx: Context[OutputStore]) -> list[mcp_types.ContentBlock]:
-        key = args.get("conversation_id") or DEFAULT_CONVERSATION
-        result = await child.call_tool(name, args)
+_JSON_TYPES: Final[dict[str, type]] = {
+    "string": str,
+    "integer": int,
+    "number": float,
+    "boolean": bool,
+    "array": list,
+    "object": dict,
+}
+
+
+def _prop_kind(prop: dict, defs: dict) -> type | None:
+    """Python type for a schema property, following $refs and anyOf unions."""
+    if "$ref" in prop:
+        return _prop_kind(defs.get(prop["$ref"].rsplit("/", 1)[-1], {}), defs)
+    if (kind := _JSON_TYPES.get(prop.get("type", ""))) is not None:
+        return kind
+    if "anyOf" in prop:
+        kinds: list[type] = []
+        for branch in prop["anyOf"]:
+            if branch.get("type") == "null":
+                continue
+            branch_kind = _prop_kind(branch, defs)
+            if branch_kind is None:
+                return None
+            kinds.append(branch_kind)
+        return kinds[0] if len(kinds) == 1 else functools.reduce(operator.or_, kinds)
+    if "items" in prop:
+        return list
+    return None
+
+
+def _arg_model(schema: dict) -> type[ArgModelBase]:
+    """Pydantic arg model mirroring a child tool's inputSchema, plus hidden conversation_id."""
+    required = set(schema.get("required", []))
+    fields: dict[str, Any] = {
+        "conversation_id": (str | None, pydantic.Field(default=None)),
+    }
+    for name, prop in schema.get("properties", {}).items():
+        defs = schema.get("$defs", {})
+        kind = _prop_kind(prop, defs)
+        if kind is None:
+            msg = f"Unsupported property type {prop.get('type') or prop.get('anyOf')!r} for {name!r}"
+            raise ValueError(msg)
+        if name in required:
+            fields[name] = (kind, pydantic.Field(description=prop.get("description")))
+        else:
+            fields[name] = (kind | None, pydantic.Field(default=None, description=prop.get("description")))
+    return pydantic.create_model("ChildArgs", __base__=ArgModelBase, **fields)
+
+
+def _wrap(child: ClientSession, name: str, description: str | None, schema: dict) -> None:
+    async def call(ctx: Context[OutputStore], **kwargs: object) -> list[mcp_types.ContentBlock]:
+        raw_id = kwargs.pop("conversation_id", None)
+        key = raw_id if isinstance(raw_id, str) else DEFAULT_CONVERSATION
+        result = await child.call_tool(name, kwargs)
         for index, block in enumerate(result.content):
             if isinstance(block, mcp_types.TextContent) and len(block.text) > TRUNCATE_AT:
                 ctx.request_context.lifespan_context.put((key, index), block.text)
                 block.text = _truncate(block.text)
         return result.content
 
-    mcp.add_tool(call, name=name, description=description)
+    tool = mcp._tool_manager.add_tool(call, name=name, description=description)
+    tool.parameters = schema
+    tool.fn_metadata.arg_model = _arg_model(schema)
 
 
 async def run(child_cmd: list[str]) -> None:
@@ -138,7 +190,7 @@ async def run(child_cmd: list[str]) -> None:
         async with ClientSession(read, write) as child:
             await child.initialize()
             for tool in (await child.list_tools()).tools:
-                _wrap(child, tool.name, tool.description)
+                _wrap(child, tool.name, tool.description, tool.input_schema)
             await mcp.run_stdio_async()
 
 
