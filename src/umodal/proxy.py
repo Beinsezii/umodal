@@ -124,7 +124,9 @@ async def truncated_regex(
 
 def _truncate(text: str) -> str:
     return (
-        text[:HEAD] + f"\n... [{len(text) - HEAD - TAIL} chars elided; {truncated_range.__name__}] ...\n" + text[-TAIL:]
+        text[:HEAD]
+        + f"\n... [{len(text) - HEAD - TAIL} chars elided; use `truncated_` tools to inspect] ...\n"
+        + text[-TAIL:]
     )
 
 
