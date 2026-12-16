@@ -60,6 +60,10 @@ async def _lifespan(server: MCPServer) -> AsyncGenerator[OutputStore]:
 mcp = MCPServer("umodal-proxy", lifespan=_lifespan)
 
 
+class UModalProxyError(Exception):
+    """Failure originating in the proxy itself, as opposed to the child server."""
+
+
 @mcp.tool()
 async def truncated_range(
     ctx: Context[OutputStore],
@@ -173,11 +177,15 @@ def _wrap(child: ClientSession, name: str, description: str | None, schema: dict
         raw_id = kwargs.pop("conversation_id", None)
         key = raw_id if isinstance(raw_id, str) else DEFAULT_CONVERSATION
         # optional args we defaulted to None must not reach the child's own validation
-        result = await child.call_tool(name, {k: v for k, v in kwargs.items() if v is not None})
-        for index, block in enumerate(result.content):
-            if isinstance(block, mcp_types.TextContent) and len(block.text) > TRUNCATE_AT:
-                ctx.request_context.lifespan_context.put((key, index), block.text)
-                block.text = _truncate(block.text)
+        try:
+            result = await child.call_tool(name, {k: v for k, v in kwargs.items() if v is not None})
+            for index, block in enumerate(result.content):
+                if isinstance(block, mcp_types.TextContent) and len(block.text) > TRUNCATE_AT:
+                    ctx.request_context.lifespan_context.put((key, index), block.text)
+                    block.text = _truncate(block.text)
+        except Exception as e:
+            msg = f"UModal Proxy failed to call {name}: {e}"
+            raise UModalProxyError(msg) from e
         return result.content
 
     tool = mcp._tool_manager.add_tool(call, name=name, description=description)
