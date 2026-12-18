@@ -8,7 +8,6 @@ of it. Image/audio blocks pass through untouched.
 
 import functools
 import operator
-import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -16,6 +15,7 @@ from typing import Annotated, Any, Final
 lazy from collections.abc import AsyncGenerator, Sequence
 
 import pydantic
+import re2
 from mcp import types as mcp_types
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -98,7 +98,7 @@ async def truncated_regex(
     ctx: Context[OutputStore],
     pattern: Annotated[
         str,
-        pydantic.Field(description="Regex matched against the cached block. Python re.find syntax, newline joined."),
+        pydantic.Field(description="Regex matched against the cached block. Google/RE2 syntax, newline joined."),
     ],
     # half because you can in theory have first match be (TRUNCATE_AT-1) then match >= TRUNCATE_AT next
     limit: Annotated[
@@ -116,8 +116,8 @@ async def truncated_regex(
         msg = f"No truncated output cached for conversation {key[0]!r} block {block}."
         raise KeyError(msg)
     try:
-        matches = re.finditer(pattern, text)
-    except re.error as e:
+        matches = re2.finditer(pattern, text)
+    except re2.error as e:
         msg = f"Invalid regex {pattern!r}: {e}"
         raise ValueError(msg) from e
     out: list[str] = []

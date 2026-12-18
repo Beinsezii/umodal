@@ -151,6 +151,23 @@ wheels = [
 ]
 
 [[package]]
+name = "google-re2"
+version = "1.1.20261208"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/17/6f4b92aa26860a5e9594addcd3511e9f58edde60a6c541c8064c8bbd420f/google_re2-1.1.20261208.tar.gz", hash = "sha256:5698d1fd7936d13267d16234db874856c8b8ee85764b9537cfc7d4c09ef82951", size = 11851, upload-time = "2026-12-08T04:08:00.164Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a4/4f/b80035b1064f512e923bda04e86a64b799e5764a0743d821415e3ba41d99/google_re2-1.1.20261208-1-cp315-cp315-macosx_15_0_arm64.whl", hash = "sha256:28b7a118bd40eecaae9ab354381df914287c76ba0ebdd80352dcfe6b880c8b33", size = 493730, upload-time = "2026-12-08T04:07:47.194Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/1e/19207e02b055c9f1ab6c6be249970fe75032761ad94b28577efd14efa1af/google_re2-1.1.20261208-1-cp315-cp315-macosx_15_0_x86_64.whl", hash = "sha256:f24dc1cfa8e9835f3bbd2fdc5a7cb4c67ca6fec2538be6dd4f140ac4a34746c7", size = 523700, upload-time = "2026-12-08T04:07:49.034Z" },
+    { url = "https://files.pythonhosted.org/packages/81/ab/a0c28605d4d0606ee6864ccaab13c5515a56cb27e4872727301c0d80d60b/google_re2-1.1.20261208-1-cp315-cp315-macosx_26_0_arm64.whl", hash = "sha256:4f7bef3574672037d468c9b6a0f1b4715931adacaed3ecf6d6691a94b550c014", size = 496752, upload-time = "2026-12-08T04:07:50.626Z" },
+    { url = "https://files.pythonhosted.org/packages/33/ee/7e2b4385b6ef2ee5dadbaee260250894857c5aae24f2a3d83e2190f5074d/google_re2-1.1.20261208-1-cp315-cp315-macosx_26_0_x86_64.whl", hash = "sha256:d0d599dca74172b6831c39a86a9d534afab8a292d03de646fc63ba7e100d6666", size = 519762, upload-time = "2026-12-08T04:07:51.771Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/c0/65819d3169746e008b509190482cc3ef86f055e14e6971c483aa6cdfcf19/google_re2-1.1.20261208-1-cp315-cp315-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:48b9b4506efaf3f507222ab15e4867e306e576097da52c7334fd521145766c94", size = 586102, upload-time = "2026-12-08T04:07:52.97Z" },
+    { url = "https://files.pythonhosted.org/packages/35/4c/3e1f9a7ec5f04cb4c037adeb3f90938a59e0c458799fb769c52dcf198bf6/google_re2-1.1.20261208-1-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8e49ebe661e868ba8272220fd6a7c1612529e3d8cfdc8ef5d165b6248de62e45", size = 602648, upload-time = "2026-12-08T04:07:54.191Z" },
+    { url = "https://files.pythonhosted.org/packages/41/be/fdf28acc48d66c54b1a1a05a906e623505d2601dfecd59ce8ffe3e6c866a/google_re2-1.1.20261208-1-cp315-cp315-win32.whl", hash = "sha256:ca9e7053c69b57b2c4bd63eb9ccd4ca37c07edb59aee82aa85b913142b0c53e1", size = 472902, upload-time = "2026-12-08T04:07:55.371Z" },
+    { url = "https://files.pythonhosted.org/packages/78/d4/c05bebb4b44cfe18d3cbe8907ff95fc6846f40c8cdf29f17f684c03b4528/google_re2-1.1.20261208-1-cp315-cp315-win_amd64.whl", hash = "sha256:80556946d5a650a836daad6342102bd3513df5738591c52b69f02de495067119", size = 504348, upload-time = "2026-12-08T04:07:56.654Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/91/fbcd1ed67371e9ac415dca22388b448989e57e63b138ad0a622408fe0988/google_re2-1.1.20261208-1-cp315-cp315-win_arm64.whl", hash = "sha256:3ed4b2fb7c2b3b672c9bbf24f04abc645a38628e8aa252abba47262c89621f7b", size = 660841, upload-time = "2026-12-08T04:07:58.361Z" },
+]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -650,6 +667,7 @@ name = "umodal"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "google-re2" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "pillow" },
@@ -664,6 +682,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "google-re2", specifier = ">=1.1,<2" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "mcp", specifier = ">=2,<3" },
     { name = "pillow", specifier = ">=13,<14" },
