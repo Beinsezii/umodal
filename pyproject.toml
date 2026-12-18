@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-umodal = "umodal:main"
+umodal = "umodal.server:main"
 umodal-proxy = "umodal.proxy:main"
 
 [build-system]
