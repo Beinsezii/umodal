@@ -100,10 +100,11 @@ async def truncated_regex(
         str,
         pydantic.Field(description="Regex matched against the cached block. Python re.find syntax, newline joined."),
     ],
+    # half because you can in theory have first match be (TRUNCATE_AT-1) then match >= TRUNCATE_AT next
     limit: Annotated[
         int,
         pydantic.Field(ge=1, description="Regex matches will be limited to this many returned characters."),
-    ] = HEAD,
+    ] = TRUNCATE_AT // 2,
     block: Annotated[int, pydantic.Field(ge=0, description="Text block index from the truncated result.")] = 0,
     *,
     conversation_id: SkipJsonSchema[str | None] = None,
@@ -120,15 +121,13 @@ async def truncated_regex(
         msg = f"Invalid regex {pattern!r}: {e}"
         raise ValueError(msg) from e
     out: list[str] = []
-    total = 0
     for match in matches:
         found = match.group(0)
         if (full := len(found)) > limit:
             found = found[:limit] + f" ...[+{full - limit} characters elided due to {limit=}]"
-        if total + len(found) > limit:
-            break
         out.append(found)
-        total += len(found)
+        if sum(map(len, out)) > limit:
+            break
     if not out:
         msg = f"No matches for {pattern!r} in block {block}."
         raise KeyError(msg)
