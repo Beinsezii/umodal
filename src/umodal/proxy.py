@@ -102,7 +102,7 @@ async def truncated_regex(
     ],
     limit: Annotated[
         int,
-        pydantic.Field(ge=0, description="Regex matches will be limited to this many returned characters."),
+        pydantic.Field(ge=1, description="Regex matches will be limited to this many returned characters."),
     ] = HEAD,
     block: Annotated[int, pydantic.Field(ge=0, description="Text block index from the truncated result.")] = 0,
     *,
@@ -123,6 +123,8 @@ async def truncated_regex(
     total = 0
     for match in matches:
         found = match.group(0)
+        if (full := len(found)) > limit:
+            found = found[:limit] + f" ...[+{full - limit} characters elided due to {limit=}]"
         if total + len(found) > limit:
             break
         out.append(found)
@@ -130,7 +132,7 @@ async def truncated_regex(
     if not out:
         msg = f"No matches for {pattern!r} in block {block}."
         raise KeyError(msg)
-    return "\n".join(out)[:limit]
+    return "\n".join(out)
 
 
 TRUNCATION_TOOLS: Final[Sequence[str]] = (  # sequence not set for order preserving
