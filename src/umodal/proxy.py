@@ -98,7 +98,7 @@ async def truncated_regex(
     ctx: Context[OutputStore],
     pattern: Annotated[
         str,
-        pydantic.Field(description="Regex matched against the cached block. Google/RE2 syntax, newline joined."),
+        pydantic.Field(description="Regex matched against the cached block. Google/RE2 syntax."),
     ],
     # half because you can in theory have first match be (TRUNCATE_AT-1) then match >= TRUNCATE_AT next
     limit: Annotated[
@@ -108,8 +108,9 @@ async def truncated_regex(
     block: Annotated[int, pydantic.Field(ge=0, description="Text block index from the truncated result.")] = 0,
     *,
     conversation_id: SkipJsonSchema[str | None] = None,
-) -> str:
-    """Match a regular expression against the last truncated output of this conversation."""
+) -> list[mcp_types.TextContent]:
+    """Match a regular expression against the last truncated output of this conversation.
+    Returns one TextContent block per reponse."""
     key = (conversation_id or DEFAULT_CONVERSATION, block)
     text = ctx.request_context.lifespan_context.get(key)
     if text is None:
@@ -131,7 +132,7 @@ async def truncated_regex(
     if not out:
         msg = f"No matches for {pattern!r} in block {block}."
         raise KeyError(msg)
-    return "\n".join(out)
+    return [mcp_types.TextContent(type="text", text=found) for found in out]
 
 
 TRUNCATION_TOOLS: Final[Sequence[str]] = (  # sequence not set for order preserving
