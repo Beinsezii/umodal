@@ -9,9 +9,10 @@ lazy from collections.abc import Sequence
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from umodal.proxy import TRUNCATION_TOOLS
+
 PROXY_ARGS: Final[Sequence[str]] = [sys.executable, "-c", "from umodal.proxy import main; main()", "--"]
 CHILD: Final[Sequence[str]] = [sys.executable, "-c", "from umodal.server import main; main()"]
-INJECTED: Final[set[str]] = {"truncated_range", "truncated_regex"}
 
 
 async def _schemas(cmd: Sequence[str]) -> dict[str, str]:
@@ -26,7 +27,7 @@ def test_schema_parity() -> None:
     async def run() -> None:
         direct = await _schemas(CHILD)
         proxied = await _schemas([*PROXY_ARGS, *CHILD])
-        assert set(proxied) - set(direct) == INJECTED
-        assert {k: v for k, v in proxied.items() if k not in INJECTED} == direct
+        assert set(proxied) - set(direct) == set(TRUNCATION_TOOLS)
+        assert {k: v for k, v in proxied.items() if k not in TRUNCATION_TOOLS} == direct
 
     asyncio.run(run())

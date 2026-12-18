@@ -13,7 +13,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Final
-lazy from collections.abc import AsyncGenerator
+lazy from collections.abc import AsyncGenerator, Sequence
 
 import pydantic
 from mcp import types as mcp_types
@@ -31,7 +31,6 @@ HEAD: Final[int] = 2048
 TAIL: Final[int] = 2048
 IDLE_NS: Final[int] = 3600 * 10**9  # drop a slot after an hour without access
 DEFAULT_CONVERSATION: Final[str] = ""  # slot key when no conversation_id is given
-MAX_REGEX_CHARS: Final[int] = 2048  # cap on total chars truncated_regex may return
 
 
 class OutputStore:
@@ -82,7 +81,8 @@ async def truncated_range(
     *,
     conversation_id: SkipJsonSchema[str | None] = None,
 ) -> str:
-    """Read a character range of the last truncated output for this conversation."""
+    """Read a character range from the last truncated output of this conversation.
+    No limit on range size."""
     # mcpserver Context exposes no transport session id; conversation_id is the key.
     key = (conversation_id or DEFAULT_CONVERSATION, block)
     text = ctx.request_context.lifespan_context.get(key)
@@ -96,12 +96,19 @@ async def truncated_range(
 @UModalProxyError.decorate
 async def truncated_regex(
     ctx: Context[OutputStore],
-    pattern: Annotated[str, pydantic.Field(description="Regex matched against the cached block.")],
+    pattern: Annotated[
+        str,
+        pydantic.Field(description="Regex matched against the cached block. Python re.find syntax, newline joined."),
+    ],
+    limit: Annotated[
+        int,
+        pydantic.Field(ge=0, description="Regex matches will be limited to this many returned characters."),
+    ] = HEAD,
     block: Annotated[int, pydantic.Field(ge=0, description="Text block index from the truncated result.")] = 0,
     *,
     conversation_id: SkipJsonSchema[str | None] = None,
 ) -> str:
-    """Return regex matches from a cached truncated block, capped at MAX_REGEX_CHARS."""
+    """Match a regular expression against the last truncated output of this conversation."""
     key = (conversation_id or DEFAULT_CONVERSATION, block)
     text = ctx.request_context.lifespan_context.get(key)
     if text is None:
@@ -116,21 +123,26 @@ async def truncated_regex(
     total = 0
     for match in matches:
         found = match.group(0)
-        if total + len(found) > MAX_REGEX_CHARS:
+        if total + len(found) > limit:
             break
         out.append(found)
         total += len(found)
     if not out:
         msg = f"No matches for {pattern!r} in block {block}."
         raise KeyError(msg)
-    return "\n".join(out)
+    return "\n".join(out)[:limit]
 
 
-def _truncate(text: str) -> str:
+TRUNCATION_TOOLS: Final[Sequence[str]] = (  # sequence not set for order preserving
+    truncated_range.__name__,
+    truncated_regex.__name__,
+)
+
+
+def _truncate(text: str, block: int) -> str:
     return (
-        text[:HEAD]
-        + f"\n... [{len(text) - HEAD - TAIL} chars elided; use `truncated_` tools to inspect] ...\n"
-        + text[-TAIL:]
+        text[:HEAD] + f"\n...[{len(text) - HEAD - TAIL} chars elided from block {block}; "
+        f"use {','.join(TRUNCATION_TOOLS)} to inspect]...\n" + text[-TAIL:]
     )
 
 
@@ -194,7 +206,7 @@ def _wrap(child: ClientSession, name: str, description: str | None, schema: dict
             for index, block in enumerate(result.content):
                 if isinstance(block, mcp_types.TextContent) and len(block.text) > TRUNCATE_AT:
                     ctx.request_context.lifespan_context.put((key, index), block.text)
-                    block.text = _truncate(block.text)
+                    block.text = _truncate(block.text, index)
         except Exception as e:
             msg = f"UModal Proxy failed to call {name}: {e}"
             raise UModalProxyError(msg) from e
