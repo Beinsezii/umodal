@@ -28,10 +28,10 @@ from umodal.errors import UModalError
 
 TOKENIZATION_RATIO: Final[int] = 3  # 2.913
 "Mean chars/token measured using raw web data on mistral 5, glimmer 1.5, gemma 4, qwen 4"
-TRUNCATE_AT: Final[int] = 4096 * TOKENIZATION_RATIO
-"≈ 4096 tokens of raw web data"
-HEAD: Final[int] = TRUNCATE_AT // 2
-TAIL: Final[int] = TRUNCATE_AT // 2
+TRUNCATE_AT_TOKENS: Final[int] = 4096
+TRUNCATE_AT_CHARS: Final[int] = TRUNCATE_AT_TOKENS * TOKENIZATION_RATIO
+HEAD_CHARS: Final[int] = TRUNCATE_AT_CHARS // 2
+TAIL_CHARS: Final[int] = TRUNCATE_AT_CHARS // 2
 IDLE_NS: Final[int] = 3600 * 10**9  # drop a slot after an hour without access
 DEFAULT_CONVERSATION: Final[str] = ""  # slot key when no conversation_id is given
 
@@ -107,7 +107,7 @@ async def truncated_regex(
     limit: Annotated[
         int,
         pydantic.Field(ge=1, description="Regex matches will be limited to this many returned characters."),
-    ] = TRUNCATE_AT // 2,
+    ] = TRUNCATE_AT_CHARS // 2,
     block: Annotated[int, pydantic.Field(ge=0, description="Text block index from the truncated result.")] = 0,
     *,
     conversation_id: SkipJsonSchema[str | None] = None,
@@ -146,8 +146,8 @@ TRUNCATION_TOOLS: Final[Sequence[str]] = (  # sequence not set for order preserv
 
 def _truncate(text: str, block: int) -> str:
     return (
-        text[:HEAD] + f"\n...[{len(text) - HEAD - TAIL} chars elided from block {block}; "
-        f"use {','.join(TRUNCATION_TOOLS)} to inspect]...\n" + text[-TAIL:]
+        text[:HEAD_CHARS] + f"\n...[{len(text) - HEAD_CHARS - TAIL_CHARS} chars elided from block {block}; "
+        f"use {','.join(TRUNCATION_TOOLS)} to inspect]...\n" + text[-TAIL_CHARS:]
     )
 
 
@@ -209,7 +209,7 @@ def _wrap(child: ClientSession, name: str, description: str | None, schema: dict
         try:
             result = await child.call_tool(name, {k: v for k, v in kwargs.items() if v is not None})
             for index, block in enumerate(result.content):
-                if isinstance(block, mcp_types.TextContent) and len(block.text) > TRUNCATE_AT:
+                if isinstance(block, mcp_types.TextContent) and len(block.text) > TRUNCATE_AT_CHARS:
                     ctx.request_context.lifespan_context.put((key, index), block.text)
                     block.text = _truncate(block.text, index)
         except Exception as e:
