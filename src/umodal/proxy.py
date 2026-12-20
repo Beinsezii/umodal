@@ -26,9 +26,9 @@ lazy from pydantic.json_schema import SkipJsonSchema
 
 from umodal.errors import UModalError
 
-TRUNCATE_AT: Final[int] = 4096
-HEAD: Final[int] = 2048
-TAIL: Final[int] = 2048
+TRUNCATE_AT: Final[int] = 8192
+HEAD: Final[int] = TRUNCATE_AT // 2
+TAIL: Final[int] = TRUNCATE_AT // 2
 IDLE_NS: Final[int] = 3600 * 10**9  # drop a slot after an hour without access
 DEFAULT_CONVERSATION: Final[str] = ""  # slot key when no conversation_id is given
 
