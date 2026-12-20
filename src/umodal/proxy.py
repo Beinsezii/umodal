@@ -26,7 +26,10 @@ lazy from pydantic.json_schema import SkipJsonSchema
 
 from umodal.errors import UModalError
 
-TRUNCATE_AT: Final[int] = 8192
+TOKENIZATION_RATIO: Final[int] = 3  # 2.913
+"Mean chars/token measured using raw web data on mistral 5, glimmer 1.5, gemma 4, qwen 4"
+TRUNCATE_AT: Final[int] = 4096 * TOKENIZATION_RATIO
+"≈ 4096 tokens of raw web data"
 HEAD: Final[int] = TRUNCATE_AT // 2
 TAIL: Final[int] = TRUNCATE_AT // 2
 IDLE_NS: Final[int] = 3600 * 10**9  # drop a slot after an hour without access
