@@ -1,6 +1,6 @@
-# umodal
+# UModal
 
-Minimal MCP server for fetching rich content with multi-modal agents.
+Minimal MCP server for token-efficient fetching of rich content with multi-modal agents.
 
 ## Servers
 
