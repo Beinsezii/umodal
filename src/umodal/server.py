@@ -10,6 +10,7 @@ import io
 import ipaddress
 import math
 import socket
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ from PIL import ImageOps
 from pydantic import Field, model_validator
 lazy from mcp.server.mcpserver.context import Context
 
+from umodal import __version__
 from umodal.errors import UModalError
 
 
@@ -56,7 +58,7 @@ class Settings(pydantic_settings.BaseSettings, env_prefix="UMODAL_", frozen=True
 
 
 SETTINGS: Final[Settings] = Settings()
-USER_AGENT: Final[str] = "umodal/0.1"
+USER_AGENT: Final[str] = f"umodal/{__version__}"
 
 
 class UModalCache:
@@ -140,7 +142,7 @@ async def _lifespan(server: MCPServer) -> AsyncGenerator[UModalState]:
         yield UModalState(client=client, cache=UModalCache(max(SETTINGS.cache_mib, SETTINGS.max_mib) * 1024**2))
 
 
-mcp = MCPServer("umodal", lifespan=_lifespan)
+mcp = MCPServer("umodal", version=__version__, lifespan=_lifespan)
 
 type UrlArg = Annotated[
     pydantic.AnyHttpUrl,
@@ -472,4 +474,7 @@ async def clear_cache(ctx: Context[UModalState]) -> None:
 
 def main() -> None:
     """Run the umodal MCP server over stdio."""
+    if "--version" in sys.argv[1:]:
+        sys.stdout.write(f"{__version__}\n")
+        raise SystemExit(0)
     mcp.run()

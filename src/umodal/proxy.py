@@ -25,6 +25,7 @@ lazy from mcp.server.mcpserver.context import Context
 lazy from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 lazy from pydantic.json_schema import SkipJsonSchema
 
+from umodal import __version__
 from umodal.errors import UModalError
 
 
@@ -77,7 +78,7 @@ async def _lifespan(server: MCPServer) -> AsyncGenerator[OutputStore]:
     yield OutputStore()
 
 
-mcp = MCPServer("umodal-proxy", lifespan=_lifespan)
+mcp = MCPServer("umodal-proxy", version=__version__, lifespan=_lifespan)
 
 
 class UModalProxyError(UModalError):
