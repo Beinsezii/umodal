@@ -89,7 +89,7 @@ def test_check_host_allows_public_and_rejects_bad_scheme() -> None:
 
 
 def test_fetch_rechecks_redirect_hops(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(server, "UMODAL_PRIVATE_INTERFACES", False)
+    monkeypatch.setattr(server, "SETTINGS", server.Settings(private_interfaces=False))
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "93.184.216.34":
@@ -105,7 +105,7 @@ def test_fetch_rechecks_redirect_hops(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_fetch_enforces_streamed_size_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(server, "UMODAL_MAX_MIB", 1)
+    monkeypatch.setattr(server, "SETTINGS", server.Settings(max_mib=1))
     monkeypatch.setattr(server, "_check_host", _allow_all)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -123,7 +123,7 @@ def test_fetch_enforces_streamed_size_cap(monkeypatch: pytest.MonkeyPatch) -> No
 def test_view_image_downscales_without_upscaling(monkeypatch: pytest.MonkeyPatch) -> None:
     async def run() -> None:
         _stub_fetch(monkeypatch, _png((200, 100), (255, 0, 0)))
-        big = await server.view_image(_ctx(_state()), URL, None, max_area=10)
+        big = await server.view_image(_ctx(_state()), URL, None, area=10)
         decoded = _decode_image(big)
         assert big.mime_type == "image/webp"
         assert decoded.width * decoded.height <= 10 * 10

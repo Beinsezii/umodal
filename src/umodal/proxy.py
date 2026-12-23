@@ -15,6 +15,7 @@ from typing import Annotated, Any, Final
 lazy from collections.abc import AsyncGenerator, Sequence
 
 import pydantic
+import pydantic_settings
 import re2
 from mcp import types as mcp_types
 from mcp.client.session import ClientSession
@@ -26,10 +27,19 @@ lazy from pydantic.json_schema import SkipJsonSchema
 
 from umodal.errors import UModalError
 
+
+class Settings(pydantic_settings.BaseSettings, env_prefix="UMODAL_PROXY_", frozen=True, use_attribute_docstrings=True):
+    """Runtime configuration, read from UMODAL_PROXY_* environment variables at import."""
+
+    truncate_tokens: int = pydantic.Field(default=4096, ge=1)
+    "Truncation threshold in tokens; estimated at 3 characters per token."
+
+
+SETTINGS: Final[Settings] = Settings()
+
 TOKENIZATION_RATIO: Final[int] = 3  # 2.913
 "Mean chars/token measured using raw web data on mistral 5, glimmer 1.5, gemma 4, qwen 4"
-TRUNCATE_AT_TOKENS: Final[int] = 4096
-TRUNCATE_AT_CHARS: Final[int] = TRUNCATE_AT_TOKENS * TOKENIZATION_RATIO
+TRUNCATE_AT_CHARS: Final[int] = SETTINGS.truncate_tokens * TOKENIZATION_RATIO
 HEAD_CHARS: Final[int] = TRUNCATE_AT_CHARS // 2
 TAIL_CHARS: Final[int] = TRUNCATE_AT_CHARS // 2
 IDLE_NS: Final[int] = 3600 * 10**9  # drop a slot after an hour without access

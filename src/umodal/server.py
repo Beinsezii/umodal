@@ -9,7 +9,6 @@ import dataclasses
 import io
 import ipaddress
 import math
-import os
 import socket
 import threading
 import time
@@ -19,6 +18,7 @@ lazy from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
 
 import httpx
 import pydantic
+import pydantic_settings
 from mcp import types as mcp_types
 from mcp.server import MCPServer
 from PIL import Image as ImageModule
@@ -28,22 +28,35 @@ lazy from mcp.server.mcpserver.context import Context
 
 from umodal.errors import UModalError
 
-# Human-tunable knobs.
-UMODAL_DEFAULT_MAX_AREA: Final[int] = int(os.environ.get("UMODAL_MAX_AREA", "1024"))
-UMODAL_MAX_MIB: Final[int] = int(os.environ.get("UMODAL_MAX_MIB", "96"))  # 8192 * 8192 rgb 50% compress
-UMODAL_CACHE_MIB: Final[int] = int(os.environ.get("UMODAL_CACHE_MIB", str(max(200, UMODAL_MAX_MIB))))
-UMODAL_MAX_REDIRECTS: Final[int] = int(os.environ.get("UMODAL_MAX_REDIRECTS", "10"))
-UMODAL_TIMEOUT_SECONDS: Final[float] = float(os.environ.get("UMODAL_TIMEOUT_SECONDS", "30"))
-UMODAL_USER_AGENT: Final[str] = "umodal/0.1"
-UMODAL_WEBP_ALPHA_QUALITY: Final[int] = int(os.environ.get("UMODAL_WEBP_ALPHA_QUALITY", "80"))
-UMODAL_WEBP_METHOD: Final[int] = int(os.environ.get("UMODAL_WEBP_METHOD", "4"))
-UMODAL_WEBP_QUALITY: Final[int] = int(os.environ.get("UMODAL_WEBP_QUALITY", "80"))
-UMODAL_PRIVATE_INTERFACES: Final[bool] = os.environ.get("UMODAL_PRIVATE_INTERFACES", "").strip().lower() in (
-    "1",
-    "true",
-    "yes",
-    "on",
-)
+
+class Settings(pydantic_settings.BaseSettings, env_prefix="UMODAL_", frozen=True, use_attribute_docstrings=True):
+    """Runtime configuration, read from UMODAL_* environment variables at import."""
+
+    # performance
+    default_area: int = Field(default=1024, ge=1, le=4096)
+    "Default downscale target: side of the equivalent-area square."
+    cache_mib: int = Field(default=200, ge=1)
+    "Fetched-data cache budget, in MiB. Cannot be smaller than UMODAL_MAX_MIB"
+    # net
+    max_mib: int = Field(default=100, ge=1)
+    "Hard cap on a single download, in MiB."
+    max_redirects: int = Field(default=10, ge=0)
+    "Maximum redirect hops to follow."
+    timeout_seconds: float = Field(default=30.0, gt=0)
+    "Per-request timeout in seconds."
+    private_interfaces: bool = False
+    "Allow fetching private/reserved/link-local hosts."
+    # codec
+    webp_quality: int = Field(default=80, ge=0, le=100)
+    "WebP quality for `view_image` output."
+    webp_alpha_quality: int = Field(default=80, ge=0, le=100)
+    "WebP alpha quality for `view_image` output."
+    webp_method: int = Field(default=4, ge=0, le=6)
+    "WebP compression effort."
+
+
+SETTINGS: Final[Settings] = Settings()
+USER_AGENT: Final[str] = "umodal/0.1"
 
 
 class UModalCache:
@@ -122,8 +135,9 @@ class UModalState:
 @asynccontextmanager
 async def _lifespan(server: MCPServer) -> AsyncGenerator[UModalState]:
     """One pooled client for the server's lifetime; keep-alive across calls."""
-    async with httpx.AsyncClient(timeout=UMODAL_TIMEOUT_SECONDS) as client:
-        yield UModalState(client=client, cache=UModalCache(UMODAL_CACHE_MIB * 1024**2))
+    async with httpx.AsyncClient(timeout=SETTINGS.timeout_seconds) as client:
+        # max() guarantee at least one of the largest fetches is in cache
+        yield UModalState(client=client, cache=UModalCache(max(SETTINGS.cache_mib, SETTINGS.max_mib) * 1024**2))
 
 
 mcp = MCPServer("umodal", lifespan=_lifespan)
@@ -131,10 +145,10 @@ mcp = MCPServer("umodal", lifespan=_lifespan)
 type UrlArg = Annotated[
     pydantic.AnyHttpUrl,
     Field(
-        description=f"Timeout: {UMODAL_TIMEOUT_SECONDS}"
-        f"\nMax Redirects: {UMODAL_MAX_REDIRECTS}"
-        f"\nMax Bytes: {UMODAL_MAX_MIB}MiB"
-        f"\nPrivate Interfaces: {UMODAL_PRIVATE_INTERFACES}"
+        description=f"Timeout: {SETTINGS.timeout_seconds}"
+        f"\nMax Redirects: {SETTINGS.max_redirects}"
+        f"\nMax Bytes: {SETTINGS.max_mib}MiB"
+        f"\nPrivate Interfaces: {SETTINGS.private_interfaces}"
     ),
 ]
 type HeadersArg = Annotated[
@@ -268,7 +282,7 @@ async def _check_host(url: httpx.URL) -> None:
             msg = f"Could not resolve host {host!r}: {e}"
             raise ValueError(msg) from e
         addrs = [ipaddress.ip_address(info[4][0]) for info in infos]
-    if UMODAL_PRIVATE_INTERFACES:
+    if SETTINGS.private_interfaces:
         return
     for addr in addrs:
         if _is_blocked(addr):
@@ -284,10 +298,10 @@ async def _fetch(client: httpx.AsyncClient, url: pydantic.AnyHttpUrl, headers: d
 
     Redirects are followed manually so the SSRF guard re-checks each hop.
     """
-    request_headers: dict[str, str] = {"User-Agent": UMODAL_USER_AGENT, "Accept": "image/*,*/*;q=0.8"} | (headers or {})
+    request_headers: dict[str, str] = {"User-Agent": USER_AGENT, "Accept": "image/*,*/*;q=0.8"} | (headers or {})
 
     current = httpx.URL(str(url))
-    for _ in range(UMODAL_MAX_REDIRECTS + 1):
+    for _ in range(SETTINGS.max_redirects + 1):
         await _check_host(current)
         async with client.stream("GET", current, headers=request_headers) as response:
             if response.is_redirect:
@@ -299,19 +313,19 @@ async def _fetch(client: httpx.AsyncClient, url: pydantic.AnyHttpUrl, headers: d
                 continue
             response.raise_for_status()
             declared = response.headers.get("Content-Length")
-            if declared is not None and declared.isdigit() and int(declared) > UMODAL_MAX_MIB * 1024**2:
-                msg = f"Remote file is {declared} bytes, exceeding the {UMODAL_MAX_MIB}MiB cap: {url}"
+            if declared is not None and declared.isdigit() and int(declared) > SETTINGS.max_mib * 1024**2:
+                msg = f"Remote file is {declared} bytes, exceeding the {SETTINGS.max_mib}MiB cap: {url}"
                 raise ValueError(msg)
             chunks: list[bytes] = []
             size = 0
             async for chunk in response.aiter_bytes():
                 size += len(chunk)
-                if size > UMODAL_MAX_MIB * 1024**2:
-                    msg = f"Download exceeded the {UMODAL_MAX_MIB}MiB cap: {url}"
+                if size > SETTINGS.max_mib * 1024**2:
+                    msg = f"Download exceeded the {SETTINGS.max_mib}MiB cap: {url}"
                     raise ValueError(msg)
                 chunks.append(chunk)
             return b"".join(chunks)
-    msg = f"Too many redirects (more than {UMODAL_MAX_REDIRECTS}): {url}"
+    msg = f"Too many redirects (more than {SETTINGS.max_redirects}): {url}"
     raise ValueError(msg)
 
 
@@ -338,14 +352,10 @@ async def view_image(
     ctx: Context[UModalState],
     url: UrlArg,
     headers: HeadersArg = None,
-    max_area: Annotated[
+    area: Annotated[
         int,
-        Field(
-            ge=1,
-            le=4096,
-            description="Downscale so width * height <= max_area * max_area, maintaining aspect.",
-        ),
-    ] = UMODAL_DEFAULT_MAX_AREA,
+        Field(ge=1, le=4096, description="Downscale so width * height <= area * area, maintaining aspect."),
+    ] = SETTINGS.default_area,
     crop: Crop = Crop(),
     seek: Annotated[
         float,
@@ -369,15 +379,15 @@ async def view_image(
 
     frame = im.convert("RGBA")
     w, h = frame.size
-    frame.thumbnail((max_area * math.sqrt(w / h), max_area * math.sqrt(h / w)))
+    frame.thumbnail((area * math.sqrt(w / h), area * math.sqrt(h / w)))
 
     buf = io.BytesIO()
     frame.save(
         buf,
         "WEBP",
-        quality=UMODAL_WEBP_QUALITY,
-        alpha_quality=UMODAL_WEBP_ALPHA_QUALITY,
-        method=UMODAL_WEBP_METHOD,
+        quality=SETTINGS.webp_quality,
+        alpha_quality=SETTINGS.webp_alpha_quality,
+        method=SETTINGS.webp_method,
     )
     return mcp_types.ImageContent(
         type="image",
