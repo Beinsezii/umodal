@@ -38,3 +38,7 @@ jobs:
       - name: Pytest
         if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
         run: uv run --no-sync pytest tests/ -q
+
+      - name: Configuration docs up to date
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        run: diff -u CONFIGURATION.md <(uv run --no-sync python scripts/gen_config_docs.py)

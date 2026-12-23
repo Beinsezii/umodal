@@ -33,6 +33,9 @@ dev = [
 line-length = 120
 namespace-packages = ["tests"]
 
+[tool.ruff.lint.per-file-ignores]
+"scripts/*.py" = ["INP001", "T201"]  # standalone script, not a package; printing is its job
+
 [tool.ruff.lint]
 select = [
     "A",      # std types
