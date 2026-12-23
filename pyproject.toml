@@ -1,6 +1,6 @@
 [project]
 name = "umodal"
-version = "0.1.0"
+version = "0.1.0.dev0"
 description = "Minimal MCP server that fetches images over HTTP and returns them to models, plus a stdio proxy shim that truncates huge text outputs."
 readme = "README.md"
 authors = [{ name = "Beinsezii", email = "beinsezii@gmail.com" }]
