@@ -12,6 +12,8 @@ Minimal MCP server for token-efficient fetching of rich content with multi-modal
   text blocks, and keeps the full text cached so models can read slices or
   search it. Forwarded tools keep the child's schema exactly as published.
 
+Configure both servers with environment variables; see [CONFIGURATION.md](CONFIGURATION.md).
+
 ## MCP client config
 
 ```json
