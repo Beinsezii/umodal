@@ -1,8 +1,6 @@
 # umodal
 
-A minimal MCP server that fetches images over HTTP and returns them to models,
-plus a stdio proxy shim that truncates huge text outputs and lets models search
-the full text.
+Minimal MCP server for fetching rich content with multi-modal agents.
 
 ## Servers
 
