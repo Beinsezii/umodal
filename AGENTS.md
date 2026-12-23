@@ -36,4 +36,4 @@ Working guidance for this repo. Terse on purpose.
 - Measure before claiming. Perf/size/quality tradeoffs get a real benchmark on real data, not an assertion.
 - Run it before asserting it. Syntax, API behavior, and lint claims get verified by running the linter/interpreter, not by recall.
 - Read the reference/existing codebase before reinventing; edge cases are usually already handled there.
-- Before calling something done: `uv run ruff check src/` and `uv run ty check src/` must pass.
+- Before calling something done, lints must be run on ALL python files: `uv run ruff check src/ tests/`, `uv run ruff format --check src/ tests/`, `uv run ty check src/ tests/`
